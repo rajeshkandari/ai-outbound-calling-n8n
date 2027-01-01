@@ -1,0 +1,775 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const now = new Date();\nconst hour = parseInt(now.toLocaleString('en-US', {\n  timeZone: 'Asia/Kolkata',\n  hour: 'numeric',\n  hour12: false\n}));\n\n// Only run between 9 AM and 9 PM IST\nif (hour < 9 || hour >= 21) {\n  return [];\n}\n\nconst MAX_ATTEMPTS = 3;\n\n// ✅ CHANGED: Moved MAX_ATTEMPTS above the loop (was inside single-item block before)\n// ✅ NEW: Created a results array to collect valid items from the batch\nconst results = [];\n\n// ✅ CHANGED: Replaced `const row = $input.item.json` (single item read)\n//            with a for...of loop over `$input.items` to handle batch size > 1\n// ✅ CORRECT for \"Run Once for All Items\" mode\nfor (const item of $input.all()) {\n\n  // ✅ CHANGED: Now reads from `item.json` inside the loop instead of `$input.item.json`\n  const row = item.json;\n\n  const rawPhone     = row[\"Phone_Number\"];\n  const valName      = row[\"Contact_Name\"];\n  const valCity      = row[\"Location\"];\n  const valYears     = row[\"Attribute_1\"];\n  const valCapital   = row[\"Attribute_2\"];\n  const callStatus   = row[\"Call_Status\"];\n  const callAttempts = parseInt(row[\"call_attempt_count\"] || \"0\") || 0;\n\n  const status = callStatus ? String(callStatus).trim().toLowerCase() : \"\";\n\n  // ✅ CHANGED: `return []` replaced with `continue` so only this item is skipped,\n  //            not the entire batch\n  if (status === \"initiated\")                                      continue;\n  if (status === \"failed\" && callAttempts >= MAX_ATTEMPTS)         continue;\n  if (status !== \"\" && status !== \"failed\" && status !== \"retry\")  continue;\n\n  let formattedPhone = null;\n  if (rawPhone) {\n    let cleaned = rawPhone.toString().replace(/\\D/g, '');\n    if (cleaned.length === 10)                                    cleaned = '91' + cleaned;\n    else if (cleaned.length === 11 && cleaned.startsWith('0'))    cleaned = '91' + cleaned.substring(1);\n    else if (cleaned.length === 13 && cleaned.startsWith('091'))  cleaned = cleaned.substring(1);\n    formattedPhone = cleaned.length === 12 ? '+' + cleaned : null;\n  }\n\n  // ✅ CHANGED: `return []` replaced with `continue` — skips only this item if phone is invalid\n  if (!formattedPhone) continue;\n\n  // ✅ CHANGED: `return [{ json: ... }]` replaced with `results.push(...)` \n  //            so all valid items in the batch are collected before returning\n  results.push({\n    json: {\n      ...row,\n      \"Phone_Number\":    formattedPhone,\n      \"Contact_Name\":               valName    ? String(valName).trim()    : \"\",\n      \"Location\":               valCity    ? String(valCity).trim()    : \"\",\n      \"Attribute_1\":       valYears   ? String(valYears).trim()   : \"\",\n      \"Attribute_2\":    valCapital ? String(valCapital).trim() : \"\",\n      \"call_attempt_count\": callAttempts + 1\n    }\n  });\n\n} // ✅ NEW: End of for...of loop\n\n// ✅ CHANGED: Single return at the end with all collected results instead of\n//            returning inside the item block\nreturn results;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        16
+      ],
+      "id": "bd1471d8-4d9d-498c-8592-74cfc5b5adae",
+      "name": "Code in JavaScript",
+      "alwaysOutputData": true,
+      "retryOnFail": false,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.in.residency.elevenlabs.io/v1/convai/sip-trunk/outbound-call",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "xi-api-key",
+              "value": "YOUR_ELEVENLABS_API_KEY"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"agent_id\": \"YOUR_ELEVENLABS_AGENT_ID\",\n  \"agent_phone_number_id\": \"YOUR_AGENT_PHONE_NUMBER_ID\",\n  \"to_number\": \"{{ $json.Phone_Number}}\",\n  \"conversation_initiation_client_data\": {\n    \"dynamic_variables\": {\n      \"Contact_Name\": \"{{ $json.Contact_Name }}\",\n      \"Location\": \"{{ $json.Location }}\",\n      \"Attribute_1\": \"{{ $json.Attribute_1 }}\",\n      \"Attribute_2\": \"{{ $json.Attribute_2 }}\"\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1360,
+        16
+      ],
+      "id": "8521464a-bbf4-4af4-bb6e-d76772647fc4",
+      "name": "HTTP Request",
+      "alwaysOutputData": false,
+      "retryOnFail": false,
+      "waitBetweenTries": 1000,
+      "maxTries": 3,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Lead_Campaign",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Call_Status": "={{ $json.success ? \"Initiated\" : \"failed\" }}",
+            "success": "={{ $json.message }}",
+            "Conversation_Id": "={{ $json.conversation_id }}",
+            "message": "={{ $json.message }}",
+            "sip_call_id": "={{ $json.sip_call_id }}",
+            "Lead_ID": "={{ $('Code in JavaScript').item.json.Lead_ID }}",
+            "NowTimestamp": "={{ $now.setZone('Asia/Kolkata').toFormat('dd/MM/yyyy HH:mm:ss') }}",
+            "call_attempt_count": "={{ $('Code in JavaScript').item.json.call_attempt_count }}"
+          },
+          "matchingColumns": [
+            "Lead_ID"
+          ],
+          "schema": [
+            {
+              "id": "Modified_At",
+              "displayName": "Modified_At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Log_Date",
+              "displayName": "Log_Date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lead_ID",
+              "displayName": "Lead_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Contact_Name",
+              "displayName": "Contact_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Phone_Number",
+              "displayName": "Phone_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Product_Type",
+              "displayName": "Product_Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Region",
+              "displayName": "Region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Company_Name",
+              "displayName": "Company_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_3",
+              "displayName": "Attribute_3",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_1",
+              "displayName": "Attribute_1",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_4",
+              "displayName": "Attribute_4",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_2",
+              "displayName": "Attribute_2",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_6",
+              "displayName": "Attribute_6",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_5",
+              "displayName": "Attribute_5",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Conversation_Id",
+              "displayName": "Conversation_Id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Call_Status",
+              "displayName": "Call_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "success",
+              "displayName": "success",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "message",
+              "displayName": "message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sip_call_id",
+              "displayName": "sip_call_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Attribute_7",
+              "displayName": "Attribute_7",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_8",
+              "displayName": "Attribute_8",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_9",
+              "displayName": "Attribute_9",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Call_Duration",
+              "displayName": "Call_Duration",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Lead_Tag",
+              "displayName": "Lead_Tag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_10",
+              "displayName": "Attribute_10",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_11",
+              "displayName": "Attribute_11",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_12",
+              "displayName": "Attribute_12",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Attribute_13",
+              "displayName": "Attribute_13",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Recommended_Product",
+              "displayName": "Recommended_Product",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Call_Summary",
+              "displayName": "Call_Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Call_Summary_Meta",
+              "displayName": "Call_Summary_Meta",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Log_Timestamp",
+              "displayName": "Log_Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "NowTimestamp",
+              "displayName": "NowTimestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "call_attempt_count",
+              "displayName": "call_attempt_count",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Transferred_To_Rep",
+              "displayName": "Transferred_To_Rep",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Sync_Flag",
+              "displayName": "Sync_Flag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Postal_Code",
+              "displayName": "Postal_Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Partner_Name",
+              "displayName": "Partner_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Notification_Sent",
+              "displayName": "Notification_Sent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Notification_Sent_At",
+              "displayName": "Notification_Sent_At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "Row_Number",
+              "displayName": "Row_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1632,
+        16
+      ],
+      "id": "d51ff82c-9d37-4153-94b7-a5826c0f5948",
+      "name": "Update row in sheet",
+      "alwaysOutputData": false,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_CREDENTIAL_NAME"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "batchSize": 3,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        384,
+        -16
+      ],
+      "id": "355e860e-602a-4089-8c99-8af54e28dd58",
+      "name": "Loop Over Items",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "=0 10 * * *"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "30 17 * * *"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -192,
+        -16
+      ],
+      "id": "4df5468a-79e9-4272-af0b-85a9b8487314",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Lead_Campaign",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Leads",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "Call_Status"
+            }
+          ]
+        },
+        "options": {
+          "dataLocationOnSheet": {
+            "values": {
+              "rangeDefinition": "detectAutomatically"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        48,
+        -16
+      ],
+      "id": "a45c1672-baf4-4c76-a6b3-be94e4373d7d",
+      "name": "Get row(s) in sheet",
+      "alwaysOutputData": true,
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "YOUR_CREDENTIAL_NAME"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "c3c6d841-386a-4b34-af49-d850b5b075c7",
+              "leftValue": "={{ new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }) }}",
+              "rightValue": 21,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        640,
+        0
+      ],
+      "id": "7e47abc8-e302-4220-afa4-6727cd751dd0",
+      "name": "If"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1888,
+        16
+      ],
+      "id": "4722329a-888c-4935-abc0-0ca1d0983acc",
+      "name": "Wait",
+      "webhookId": "REDACTED_WEBHOOK_ID"
+    }
+  ],
+  "connections": {
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Update row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update row in sheet": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Loop Over Items": {
+      "main": [
+        [],
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get row(s) in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get row(s) in sheet": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "REDACTED_INSTANCE_ID"
+  }
+}
